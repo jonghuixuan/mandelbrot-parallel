@@ -1,6 +1,10 @@
 #include <iostream>
 #include <fstream>
 #include <chrono>
+#include <iomanip>
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 // Adjustable dimensions and precision
 const int WIDTH = 1200;
@@ -60,16 +64,20 @@ int main() {
 
     std::cout << "Starting Sequential Mandelbrot Computation..." << std::endl;
     
-    // Timer to establish baseline performance
     auto start = std::chrono::high_resolution_clock::now();
-    
     computeMandelbrot(image);
-    
     auto end = std::chrono::high_resolution_clock::now();
     std::chrono::duration<double> diff = end - start;
     
     std::cout << "Computation complete!" << std::endl;
     std::cout << "Execution Time: " << diff.count() << " seconds" << std::endl;
+
+    // Memory Usage Reporting
+    PROCESS_MEMORY_COUNTERS pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Allocated Image Buffer: " << (imgSize / (1024.0 * 1024.0)) << " MB (" << imgSize << " bytes)" << std::endl;
+    std::cout << "Peak Process RAM Usage: " << (pmc.PeakWorkingSetSize / (1024.0 * 1024.0)) << " MB" << std::endl;
 
     savePPM("mandelbrot_seq.ppm", image);
     std::cout << "Image saved to mandelbrot_seq.ppm" << std::endl;

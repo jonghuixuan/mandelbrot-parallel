@@ -2,6 +2,10 @@
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
+#include <iomanip>
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 // Exact same parameters as sequential, OpenMP, and MPI baselines
 const int WIDTH = 1200;
@@ -58,39 +62,36 @@ void savePPM(const char* filename, const unsigned char* image) {
 int main() {
     size_t imgSize = WIDTH * HEIGHT * 3 * sizeof(unsigned char);
 
-    // 1. Allocate Host (CPU) and Device (GPU) memory
     unsigned char* h_image = (unsigned char*)malloc(imgSize);
     unsigned char* d_image = nullptr;
     cudaMalloc((void**)&d_image, imgSize);
 
-    // 2. Configure 2D Thread Block (16x16 = 256 threads) and 2D Grid (75x75 blocks)
+    // Query GPU VRAM usage after allocation
+    size_t free_vram = 0, total_vram = 0;
+    cudaMemGetInfo(&free_vram, &total_vram);
+    size_t used_vram = total_vram - free_vram;
+
     dim3 blockSize(16, 16);
     dim3 gridSize((WIDTH + blockSize.x - 1) / blockSize.x,
                   (HEIGHT + blockSize.y - 1) / blockSize.y);
 
-    // Warm-up run (initializes CUDA context so first-run driver overhead doesn't skew timing)
     mandelbrotKernel<<<gridSize, blockSize>>>(d_image, WIDTH, HEIGHT, MAX_ITER, X_MIN, X_MAX, Y_MIN, Y_MAX);
     cudaDeviceSynchronize();
 
     std::cout << "Starting CUDA Mandelbrot Computation (" << gridSize.x << "x" << gridSize.y
               << " blocks of " << blockSize.x << "x" << blockSize.y << " threads)..." << std::endl;
 
-    // Create CUDA events for accurate GPU hardware timing
     cudaEvent_t start_total, stop_total, start_kernel, stop_kernel;
     cudaEventCreate(&start_total);
     cudaEventCreate(&stop_total);
     cudaEventCreate(&start_kernel);
     cudaEventCreate(&stop_kernel);
 
-    // Start total timer (Kernel + Device-to-Host Memory Copy)
     cudaEventRecord(start_total);
-
-    // Launch kernel and time pure GPU computation
     cudaEventRecord(start_kernel);
     mandelbrotKernel<<<gridSize, blockSize>>>(d_image, WIDTH, HEIGHT, MAX_ITER, X_MIN, X_MAX, Y_MIN, Y_MAX);
     cudaEventRecord(stop_kernel);
 
-    // Copy rendered pixels from GPU VRAM back to CPU RAM
     cudaMemcpy(h_image, d_image, imgSize, cudaMemcpyDeviceToHost);
 
     cudaEventRecord(stop_total);
@@ -104,10 +105,20 @@ int main() {
     std::cout << "Kernel-Only Execution Time: " << (kernel_ms / 1000.0) << " seconds (" << kernel_ms << " ms)" << std::endl;
     std::cout << "Total Time (Kernel + Memcpy): " << (total_ms / 1000.0) << " seconds (" << total_ms << " ms)" << std::endl;
 
+    // Memory Usage Reporting (Host RAM + Device VRAM)
+    PROCESS_MEMORY_COUNTERS pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Host (CPU) Image Buffer: " << (imgSize / (1024.0 * 1024.0)) << " MB (" << imgSize << " bytes)" << std::endl;
+    std::cout << "Device (GPU) VRAM Buffer: " << (imgSize / (1024.0 * 1024.0)) << " MB (" << imgSize << " bytes)" << std::endl;
+    std::cout << "Total PCIe Transfer (D2H): " << (imgSize / (1024.0 * 1024.0)) << " MB" << std::endl;
+    std::cout << "Host Peak RAM Usage: " << (pmc.PeakWorkingSetSize / (1024.0 * 1024.0)) << " MB" << std::endl;
+    std::cout << "GPU VRAM Used / Total: " << (used_vram / (1024.0 * 1024.0)) << " MB / "
+              << (total_vram / (1024.0 * 1024.0)) << " MB" << std::endl;
+
     savePPM("mandelbrot_cuda.ppm", h_image);
     std::cout << "Image saved to mandelbrot_cuda.ppm" << std::endl;
 
-    // Clean up events and memory
     cudaEventDestroy(start_total);
     cudaEventDestroy(stop_total);
     cudaEventDestroy(start_kernel);

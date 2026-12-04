@@ -2,6 +2,10 @@
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
+#include <iomanip>
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 // Exact same parameters as sequential & OpenMP baselines
 const int WIDTH = 1200;
@@ -61,7 +65,6 @@ int main(int argc, char* argv[]) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    // Ensure HEIGHT divides evenly across processes
     if (HEIGHT % size != 0) {
         if (rank == 0) {
             std::cerr << "Error: HEIGHT (" << HEIGHT << ") must be divisible by process count (" << size << ")." << std::endl;
@@ -77,21 +80,18 @@ int main(int argc, char* argv[]) {
     size_t local_size = rows_per_proc * WIDTH * 3 * sizeof(unsigned char);
     unsigned char* local_image = (unsigned char*)malloc(local_size);
 
-    // Only Rank 0 needs memory for the full combined image
+    size_t full_size = WIDTH * HEIGHT * 3 * sizeof(unsigned char);
     unsigned char* full_image = nullptr;
     if (rank == 0) {
-        full_image = (unsigned char*)malloc(WIDTH * HEIGHT * 3 * sizeof(unsigned char));
+        full_image = (unsigned char*)malloc(full_size);
         std::cout << "Starting MPI Mandelbrot Computation with " << size << " processes..." << std::endl;
     }
 
-    // Synchronize all processes before starting the timer
     MPI_Barrier(MPI_COMM_WORLD);
     double start = MPI_Wtime();
 
-    // 1. Each process computes its assigned horizontal slice
     computeMandelbrotChunk(local_image, start_y, end_y);
 
-    // 2. Gather all slices in rank order into full_image on Rank 0
     int chunk_elements = rows_per_proc * WIDTH * 3;
     MPI_Gather(local_image, chunk_elements, MPI_UNSIGNED_CHAR,
                full_image, chunk_elements, MPI_UNSIGNED_CHAR,
@@ -99,9 +99,23 @@ int main(int argc, char* argv[]) {
 
     double end = MPI_Wtime();
 
+    // Collect Peak OS Memory across all MPI processes
+    PROCESS_MEMORY_COUNTERS pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+    unsigned long long local_peak_bytes = pmc.PeakWorkingSetSize;
+    unsigned long long total_peak_bytes = 0;
+    MPI_Reduce(&local_peak_bytes, &total_peak_bytes, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, 0, MPI_COMM_WORLD);
+
     if (rank == 0) {
         std::cout << "Computation complete!" << std::endl;
         std::cout << "Execution Time: " << (end - start) << " seconds" << std::endl;
+
+        std::cout << std::fixed << std::setprecision(2);
+        std::cout << "Per-Process Chunk Buffer: " << (local_size / (1024.0 * 1024.0)) << " MB (" << local_size << " bytes)" << std::endl;
+        std::cout << "Rank 0 Full Gather Buffer: " << (full_size / (1024.0 * 1024.0)) << " MB (" << full_size << " bytes)" << std::endl;
+        std::cout << "Total Distributed Buffers: " << ((local_size * size + full_size) / (1024.0 * 1024.0)) << " MB" << std::endl;
+        std::cout << "Aggregate Peak Process RAM (All " << size << " Ranks): " << (total_peak_bytes / (1024.0 * 1024.0)) << " MB" << std::endl;
+
         savePPM("mandelbrot_mpi.ppm", full_image);
         std::cout << "Image saved to mandelbrot_mpi.ppm" << std::endl;
         free(full_image);

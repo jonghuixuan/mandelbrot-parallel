@@ -1,8 +1,12 @@
-#include<omp.h>
+#include <omp.h>
 #include <iostream>
 #include <fstream>
 #include <chrono>
 #include <string>
+#include <iomanip>
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 // Adjustable dimensions and precision
 const int WIDTH = 1200;
@@ -58,7 +62,6 @@ void savePPM(const char* filename, const unsigned char* image) {
 }
 
 int main(int argc, char* argv[]) {
-    // Allow passing thread count from terminal (defaults to max CPU threads if omitted)
     int num_threads = (argc > 1) ? std::stoi(argv[1]) : omp_get_max_threads();
     omp_set_num_threads(num_threads);
 
@@ -67,15 +70,19 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Starting OpenMP Mandelbrot Computation with " << num_threads << " threads..." << std::endl;
     
-    // Using omp_get_wtime() (standard for OpenMP benchmarking)
     double start = omp_get_wtime();
-    
     computeMandelbrot(image);
-    
     double end = omp_get_wtime();
     
     std::cout << "Computation complete!" << std::endl;
     std::cout << "Execution Time: " << (end - start) << " seconds" << std::endl;
+
+    // Memory Usage Reporting
+    PROCESS_MEMORY_COUNTERS pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc));
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Shared Image Buffer: " << (imgSize / (1024.0 * 1024.0)) << " MB (" << imgSize << " bytes)" << std::endl;
+    std::cout << "Peak Process RAM Usage: " << (pmc.PeakWorkingSetSize / (1024.0 * 1024.0)) << " MB" << std::endl;
 
     savePPM("mandelbrot_omp.ppm", image);
     std::cout << "Image saved to mandelbrot_omp.ppm" << std::endl;
