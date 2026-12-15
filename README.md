@@ -43,7 +43,7 @@ cl /O2 /openmp /EHsc mandelbrot_omp.cpp
 ### 3. MPI (Distributed-Memory)
 
 ```
-cl /O2 /EHsc /I"%MSMPI_INC%" mandelbrot_mpi.cpp /link /LIBPATH:"%MSMPI_LIB64%" msmpi.lib
+cl /O2 /EHsc /I"%MSMPI_INC%." mandelbrot_mpi.cpp /link /LIBPATH:"%MSMPI_LIB64%." msmpi.lib
 
 ```
 
